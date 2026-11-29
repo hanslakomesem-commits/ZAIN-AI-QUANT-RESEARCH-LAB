@@ -1,0 +1,30 @@
+name: QR-001.1 Frozen Holdout
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/qr001-holdout.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  holdout:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: '32f072c27153644837cd76d3a5d434a9765a8b60'
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: pip
+      - run: pip install -r requirements.txt
+      - run: python research.py --self-test
+      - run: python research.py --holdout --out results
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: qr001-holdout-results
+          path: results/
+          if-no-files-found: warn
