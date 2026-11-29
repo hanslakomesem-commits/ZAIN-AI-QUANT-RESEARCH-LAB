@@ -1,0 +1,37 @@
+name: QR-001 Research
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/qr001.yml'
+  workflow_dispatch:
+    inputs:
+      holdout:
+        description: 'Run historical holdout 2025 only (freeze strategy first)'
+        type: boolean
+        default: false
+permissions:
+  contents: read
+jobs:
+  research:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: pip
+      - run: pip install -r requirements.txt
+      - run: python research.py --self-test
+      - name: Download public data and backtest
+        env:
+          HOLDOUT: ${{ inputs.holdout }}
+        run: |
+          if [ "$HOLDOUT" = true ]; then python research.py --holdout; else python research.py; fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: qr001-results
+          path: results/
+          if-no-files-found: warn
