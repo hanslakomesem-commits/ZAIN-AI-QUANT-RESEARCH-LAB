@@ -2,7 +2,7 @@ name: QR-002 Futures Spot Basis
 on:
   push:
     branches: [main]
-    paths: ['.github/workflows/qr002.yml']
+    paths: ['.github/workflows/qr002.yml', 'research_qr002.py']
   workflow_dispatch:
 permissions:
   contents: read
@@ -25,6 +25,6 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: qr002-results
+          name: qr002-v02-results
           path: results_qr002/
           if-no-files-found: warn
