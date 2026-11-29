@@ -1,0 +1,30 @@
+name: BTC-1H-002 Long Short Both
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/btc1h002.yml', 'research_btc1h002.py']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  btc1h002:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: pip
+      - run: pip install -r requirements.txt
+      - run: python research_btc1h002.py --self-test
+      - name: Backtest BTC both directions
+        run: python research_btc1h002.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: btc1h-002-results
+          path: results_btc1h002/
+          if-no-files-found: warn
