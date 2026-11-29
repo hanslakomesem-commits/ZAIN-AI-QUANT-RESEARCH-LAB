@@ -1,0 +1,36 @@
+name: BTC-1H-003 Advanced Order Flow
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/btc1h003.yml', 'research_btc1h003.py']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  research:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        group: [flow, oi]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: pip
+      - run: pip install -r requirements.txt
+      - run: python research_btc1h003.py --self-test
+      - name: Backtest BTC research group
+        env:
+          RESEARCH_GROUP: ${{ matrix.group }}
+        run: python research_btc1h003.py --group "$RESEARCH_GROUP"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: btc1h-003-${{ matrix.group }}-results
+          path: results_btc1h003/${{ matrix.group }}/
+          if-no-files-found: warn
