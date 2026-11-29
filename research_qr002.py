@@ -10,7 +10,8 @@ SPOT='https://data.binance.vision/data/spot/monthly/klines'
 METHODS=['basis_reversion','basis_continuation']
 def fetch_spot(sym, month, cache):
     name=f'{sym}-1h-{month}.zip'
-    url=f'{SPOT}/{sym}/1h/{name}'
+    base=SPOT.replace('/monthly/','/daily/') if len(month)==10 else SPOT
+    url=f'{base}/{sym}/1h/{name}'
     path=cache/'spot'/sym/name; path.parent.mkdir(parents=True,exist_ok=True)
     if not path.exists():
         for i in range(4):
@@ -47,15 +48,30 @@ def load_spot(start,end,cache):
             s,m=fetch_spot(sym,month,cache); pieces.append(s); manifest.append(m)
         s=pd.concat(pieces).sort_index()
         if s.index.has_duplicates: raise ValueError(f'Duplicate spot timestamps {sym}')
-        series[sym]=s.reindex(idx)
-        if series[sym].isna().any(): raise ValueError(f'Missing spot hours {sym}')
+        aligned=s.reindex(idx)
+        # Recover from the official daily archive first; never fabricate a price.
+        missing=aligned.index[aligned.isna()]
+        for date in sorted(set(missing.strftime('%Y-%m-%d'))):
+            try:
+                daily,meta=fetch_spot(sym,date,cache)
+            except requests.HTTPError as exc:
+                if exc.response is not None and exc.response.status_code==404:
+                    print('Daily archive absent',sym,date,flush=True); continue
+                raise
+            manifest.append(meta)
+            aligned=aligned.combine_first(daily.reindex(idx))
+        missing=aligned.index[aligned.isna()]
+        print('Spot gaps',sym,len(missing),[str(t) for t in missing[:30]],flush=True)
+        manifest.append({'symbol':sym,'missing_spot_hours':len(missing),'expected_spot_hours':len(idx),'missing_timestamps':[str(t) for t in missing]})
+        if len(missing)/len(idx)>.01: raise ValueError(f'Spot missing >1% {sym}')
+        series[sym]=aligned
         print('Loaded spot',sym,flush=True)
     return pd.DataFrame(series),manifest
 
 def make_scores(p,spot):
     # Simultaneous hourly opens are observed before the next decision.
     basis=p.reindex(spot.index)/spot-1
-    if not np.isfinite(basis).all().all(): raise ValueError('Invalid basis')
+    if np.isinf(basis.to_numpy()).any(): raise ValueError('Invalid basis')
     # 168 completed observations; signal at midnight uses previous 23:00.
     return basis.rolling(168,min_periods=168).mean()
 
@@ -65,7 +81,8 @@ def simulate(p,f,scores,start,end,method,bps):
     for day in days:
         t=day+pd.Timedelta(hours=1); u=t+pd.Timedelta(days=1)
         s=scores.loc[day-pd.Timedelta(hours=1)]
-        w=core.weights(s,'funding_crowding' if method=='basis_reversion' else 'funding_continuation')
+        data_gap=bool(s.isna().any())
+        w=pd.Series(0.,index=p.columns) if data_gap else core.weights(s,'funding_crowding' if method=='basis_reversion' else 'funding_continuation')
         turnover=float((w-old).abs().sum()); cost=bps/10000*turnover
         a=p.loc[t]; path=p.loc[t:u]; b=path.iloc[-1]
         funding_events=f.loc[t:u].copy(); funding_events.iloc[0]=0.
@@ -79,7 +96,7 @@ def simulate(p,f,scores,start,end,method,bps):
         if net<=-1: raise ValueError('Portfolio insolvent')
         nav*=1+net; marked.append(nav)
         old=w*b/a/(1+net)
-        rows.append(dict(day=day,net=net,price_pnl=float(price_path.iloc[-1]),funding_pnl=float(funding_path.iloc[-1]),cost=cost+close_cost,turnover=turnover,nav=nav,gross_exposure=float(w.abs().sum())))
+        rows.append(dict(day=day,net=net,price_pnl=float(price_path.iloc[-1]),funding_pnl=float(funding_path.iloc[-1]),cost=cost+close_cost,turnover=turnover,nav=nav,gross_exposure=float(w.abs().sum()),data_gap=data_gap))
     d=pd.DataFrame(rows).set_index('day')
     e=np.array(marked); dd=float(-(e/np.maximum.accumulate(e)-1).min()*100)
     return d,dd
@@ -100,7 +117,10 @@ def self_test():
     assert np.allclose(x.loc['2022-12-31 23:00'],scores.loc['2022-12-31 23:00'])
     z,_=simulate(p,f,make_scores(p,p),'2023-01-01','2023-01-05','basis_reversion',7)
     assert np.allclose(z.net,0)
-    print('PASS QR002 synthetic direction, fees, no-lookahead, abstention, hourly equity',flush=True)
+    gap=spot.copy(); gap.loc['2022-12-31 12:00',core.SYMBOLS[0]]=np.nan
+    g,_=simulate(p,f,make_scores(p,gap),'2023-01-01','2023-01-05','basis_reversion',7)
+    assert g.data_gap.all() and np.allclose(g.net,0)
+    print('PASS QR002 synthetic direction, fees, no-lookahead, abstention, hourly equity, missing data',flush=True)
 
 def main():
     parser=argparse.ArgumentParser(); parser.add_argument('--self-test',action='store_true'); parser.add_argument('--out',default='results_qr002'); args=parser.parse_args()
@@ -120,7 +140,7 @@ def main():
                 name=f'{split}_{method}_{fee}bps'
                 d.to_csv(out/f'{name}_daily.csv')
                 ((1+d.net).resample('ME').prod()-1).rename('return').to_csv(out/f'{name}_monthly.csv')
-                rows.append(dict(split=split,method=method,cost_bps_per_side=fee,**core.summary(d),max_drawdown_hourly_open_pct=dd))
+                rows.append(dict(split=split,method=method,cost_bps_per_side=fee,**core.summary(d),max_drawdown_hourly_open_pct=dd,days_abstained_data_gap=int(d.data_gap.sum())))
     s=pd.DataFrame(rows); s.to_csv(out/'summary.csv',index=False); print(s.to_string(index=False),flush=True)
 
 if __name__=='__main__': main()
