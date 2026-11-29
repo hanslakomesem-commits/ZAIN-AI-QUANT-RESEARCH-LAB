@@ -1,0 +1,36 @@
+name: BTC-1H-004 Multi Confirmation
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/btc1h004.yml', 'research_btc1h004.py']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  research:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        year: [2022, 2023, 2024, 2025]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: pip
+      - run: pip install -r requirements.txt
+      - run: python research_btc1h004.py --self-test
+      - name: Backtest frozen yearly combinations
+        env:
+          RESEARCH_YEAR: ${{ matrix.year }}
+        run: python research_btc1h004.py --year "$RESEARCH_YEAR"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: btc1h-004-${{ matrix.year }}-results
+          path: results_btc1h004/${{ matrix.year }}/
+          if-no-files-found: warn
