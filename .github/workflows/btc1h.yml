@@ -1,0 +1,30 @@
+name: BTC-1H-001 Fixed TP SL
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/btc1h.yml', 'research_btc1h.py']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  btc1h:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: pip
+      - run: pip install -r requirements.txt
+      - run: python research_btc1h.py --self-test
+      - name: Download BTC market data and backtest
+        run: python research_btc1h.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: btc1h-001-results
+          path: results_btc1h/
+          if-no-files-found: warn
